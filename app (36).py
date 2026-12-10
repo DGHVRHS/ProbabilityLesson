@@ -38,22 +38,18 @@ def extract_numbers(text):
     s = str(text).strip().lower()
     values = []
 
-    # Match fractions like 10/30 or 132/2652
     for num, den in re.findall(r"(-?\d+(?:\.\d+)?)\s*/\s*(-?\d+(?:\.\d+)?)", s):
         d = float(den)
         if d != 0:
             values.append(float(num) / d)
 
-    # Match percentages like 33.3%
     for pct in re.findall(r"(-?\d+(?:\.\d+)?)\s*%", s):
         values.append(float(pct) / 100.0)
 
-    # Match standalone decimals/integers
     cleaned = re.sub(r"-?\d+(?:\.\d+)?\s*/\s*-?\d+(?:\.\d+)?", " ", s)
     for num in re.findall(r"-?\d+(?:\.\d+)?", cleaned):
         val = float(num)
         values.append(val)
-        # Also allow percentage entered without % sign if > 1 and <= 100
         if 1.0 < val <= 100.0:
             values.append(val / 100.0)
 
@@ -299,6 +295,7 @@ with tab_cards:
             suit_spec = {
                 "title": f"Experimental vs. Theoretical Suit Proportions (n = {total_draws} draws)",
                 "height": 230,
+                "padding": {"top": 12, "left": 5, "right": 5, "bottom": 5},
                 "data": {"values": chart_data},
                 "mark": {"type": "bar"},
                 "encoding": {
@@ -449,6 +446,7 @@ with tab_dice:
             ])
             d_spec = {
                 "height": 210,
+                "padding": {"top": 10, "left": 5, "right": 5, "bottom": 5},
                 "data": {"values": dice_comp.to_dict(orient="records")},
                 "mark": {"type": "bar"},
                 "encoding": {
@@ -496,21 +494,41 @@ with tab_dice:
                 "**Question 9 (Simulation Dotplot Analysis):** A basketball player makes **$75\\%$ ($p = 0.75$)** of her free throws. "
                 "A student simulates **30 trials**, where each trial consists of shooting **8 free throws**, and plots the number of shots made per trial below:"
             )
+            st.caption("**Simulation of 30 Trials (8 Free Throws per Trial, p = 0.75)**")
 
             dot_counts = {3: 1, 4: 3, 5: 6, 6: 10, 7: 7, 8: 3}
             dot_records = []
             for made_val, freq in dot_counts.items():
                 for stack in range(1, freq + 1):
-                    dot_records.append({"Shots Made (out of 8)": made_val, "Trial Stack": stack})
+                    dot_records.append({
+                        "Shots Made (out of 8)": made_val,
+                        "Trial Stack": stack,
+                        "Total Trials at Value": freq
+                    })
 
             dot_spec = {
-                "title": "Simulation of 30 Trials (8 Free Throws per Trial, p = 0.75)",
-                "height": 190,
+                "height": 230,
+                "padding": {"top": 18, "left": 10, "right": 10, "bottom": 10},
                 "data": {"values": dot_records},
-                "mark": {"type": "circle", "size": 110, "color": "#0d9488"},
+                "mark": {"type": "circle", "size": 115, "color": "#0d9488", "opacity": 0.95},
                 "encoding": {
-                    "x": {"field": "Shots Made (out of 8)", "type": "quantitative", "scale": {"domain": [2.5, 8.5]}, "axis": {"tickMinStep": 1}},
-                    "y": {"field": "Trial Stack", "type": "quantitative", "title": "Number of Trials", "axis": {"tickMinStep": 2}}
+                    "x": {
+                        "field": "Shots Made (out of 8)",
+                        "type": "quantitative",
+                        "scale": {"domain": [2.4, 8.6]},
+                        "axis": {"tickMinStep": 1, "values": [3, 4, 5, 6, 7, 8]}
+                    },
+                    "y": {
+                        "field": "Trial Stack",
+                        "type": "quantitative",
+                        "title": "Number of Trials",
+                        "scale": {"domain": [0, 12]},
+                        "axis": {"tickMinStep": 2, "values": [0, 2, 4, 6, 8, 10, 12]}
+                    },
+                    "tooltip": [
+                        {"field": "Shots Made (out of 8)", "type": "quantitative"},
+                        {"field": "Total Trials at Value", "type": "quantitative", "title": "Dot Count at this Value"}
+                    ]
                 }
             }
             st.vega_lite_chart(dot_spec, use_container_width=True)
