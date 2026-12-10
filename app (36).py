@@ -101,7 +101,7 @@ with st.sidebar:
         st.session_state.dice_history = []
         st.rerun()
 
-st.title("🎲 Interactive Probability Lab: Cards, Replacement & Dice Games")
+st.title("🎲 Probability Lab: Cards & Dice Games")
 
 tab_cards, tab_dice = st.tabs([
     "🃏 Part 1: Random Card Generator (With & Without Replacement)",
