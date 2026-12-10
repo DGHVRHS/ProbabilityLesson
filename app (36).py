@@ -1,7 +1,9 @@
+
 import streamlit as st
 import pandas as pd
 import numpy as np
 import random
+import re
 
 st.set_page_config(page_title="Stats Lab: Card & Dice Probability Simulator", page_icon="🃏", layout="wide")
 
@@ -27,6 +29,60 @@ def build_fresh_deck():
 
 
 # ==============================================================================
+# NUMERIC & CONCEPTUAL ANSWER PARSER / VERIFIER
+# ==============================================================================
+def extract_numbers(text):
+    """Extracts fractions (a/b), percentages (x%), and decimals/integers from student text."""
+    if not text or not str(text).strip():
+        return []
+    s = str(text).strip().lower()
+    values = []
+
+    # Match fractions like 10/30 or 132/2652
+    for num, den in re.findall(r"(-?\d+(?:\.\d+)?)\s*/\s*(-?\d+(?:\.\d+)?)", s):
+        d = float(den)
+        if d != 0:
+            values.append(float(num) / d)
+
+    # Match percentages like 33.3%
+    for pct in re.findall(r"(-?\d+(?:\.\d+)?)\s*%", s):
+        values.append(float(pct) / 100.0)
+
+    # Match standalone decimals/integers
+    cleaned = re.sub(r"-?\d+(?:\.\d+)?\s*/\s*-?\d+(?:\.\d+)?", " ", s)
+    for num in re.findall(r"-?\d+(?:\.\d+)?", cleaned):
+        val = float(num)
+        values.append(val)
+        # Also allow percentage entered without % sign if > 1 and <= 100
+        if 1.0 < val <= 100.0:
+            values.append(val / 100.0)
+
+    return values
+
+
+def verify_numeric_answer(user_text, target_val, tol=0.005, required_keywords=None):
+    """Checks if student's typed response matches target numeric value (and optional keywords)."""
+    if not user_text or not user_text.strip():
+        return False
+    nums = extract_numbers(user_text)
+    num_match = any(abs(v - target_val) <= tol for v in nums)
+    if not num_match:
+        return False
+    if required_keywords:
+        low = user_text.lower()
+        return any(kw.lower() in low for kw in required_keywords)
+    return True
+
+
+def verify_text_keywords(user_text, keyword_groups):
+    """Checks that at least one keyword from each required group is present."""
+    if not user_text or not user_text.strip():
+        return False
+    low = user_text.lower()
+    return all(any(kw.lower() in low for kw in group) for group in keyword_groups)
+
+
+# ==============================================================================
 # SESSION STATE INITIALIZATION
 # ==============================================================================
 if "deck" not in st.session_state:
@@ -35,12 +91,14 @@ if "card_history" not in st.session_state:
     st.session_state.card_history = []
 if "dice_history" not in st.session_state:
     st.session_state.dice_history = []
+if "verified_status" not in st.session_state:
+    st.session_state.verified_status = {}
 
 
 def draw_cards(num_draws, with_replacement):
     for _ in range(num_draws):
         if len(st.session_state.deck) == 0:
-            st.warning("The 52-card deck is empty! Click **Reshuffle Full 52-Card Deck** to continue drawing without replacement.")
+            st.warning("The 52-card deck is empty! Click **Reshuffle / Clear History** to continue drawing without replacement.")
             break
         idx = random.randrange(len(st.session_state.deck))
         if with_replacement:
@@ -56,10 +114,6 @@ def draw_cards(num_draws, with_replacement):
 
 
 def roll_dice_rounds(num_rounds):
-    # Fresh Game Rules:
-    # Player 1 wins if sum is in {3, 5, 7} (12/36 = 33.3%)
-    # Player 2 wins if sum is in {6, 8, 10, 12} (14/36 = 38.9%)
-    # Tie / Push if sum is in {2, 4, 9, 11} (10/36 = 27.8%)
     p1_sums = {3, 5, 7}
     p2_sums = {6, 8, 10, 12}
     for _ in range(num_rounds):
@@ -81,6 +135,38 @@ def roll_dice_rounds(num_rounds):
         })
 
 
+def render_type_in_question(qid, prompt, placeholder, check_fn, explanation):
+    """Renders a type-in input box + Verify button. Shows explanation ONLY when correct."""
+    with st.container(border=True):
+        st.markdown(prompt)
+        in_col, btn_col = st.columns([3.2, 1])
+        with in_col:
+            user_val = st.text_input(
+                f"Answer for {qid}:",
+                placeholder=placeholder,
+                key=f"input_{qid}",
+                label_visibility="collapsed"
+            )
+        with btn_col:
+            clicked = st.button("Verify Answer", key=f"btn_{qid}", type="primary", use_container_width=True)
+
+        if clicked:
+            if not user_val.strip():
+                st.session_state.verified_status[qid] = "empty"
+            elif check_fn(user_val):
+                st.session_state.verified_status[qid] = "correct"
+            else:
+                st.session_state.verified_status[qid] = "wrong"
+
+        status = st.session_state.verified_status.get(qid)
+        if status == "empty":
+            st.warning("⚠️ Please type an answer in the box before clicking **Verify Answer**.")
+        elif status == "correct":
+            st.success(f"✅ **Correct!** {explanation}")
+        elif status == "wrong":
+            st.error("❌ **Incorrect.** Double-check your calculation and try again!")
+
+
 # ==============================================================================
 # SIDEBAR & HEADER
 # ==============================================================================
@@ -95,10 +181,15 @@ with st.sidebar:
         "4. Analyze a **$6 \\times 6$ Sample Space**, **Expected Value**, and **Simulation Dotplots**."
     )
     st.divider()
+    solved_cnt = sum(1 for v in st.session_state.verified_status.values() if v == "correct")
+    st.metric("Questions Verified Correct", f"{solved_cnt} / 9")
+    st.progress(solved_cnt / 9)
+
     if st.button("🔄 Reset Entire App Session", use_container_width=True):
         st.session_state.deck = build_fresh_deck()
         st.session_state.card_history = []
         st.session_state.dice_history = []
+        st.session_state.verified_status = {}
         st.rerun()
 
 st.title("🎲 Probability Lab: Cards & Dice Games")
@@ -109,7 +200,7 @@ tab_cards, tab_dice = st.tabs([
 ])
 
 # ==============================================================================
-# PART 1: RANDOM CARD GENERATOR + TWO-WAY TABLE + 7 FRESH QUESTIONS
+# PART 1: RANDOM CARD GENERATOR + TWO-WAY TABLE + 6 TYPE-IN QUESTIONS
 # ==============================================================================
 with tab_cards:
     st.header("🃏 Part 1: Random Card Generator & Two-Way Probability Table")
@@ -199,7 +290,6 @@ with tab_cards:
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
         if total_draws > 0:
-            # Visual comparison: Experimental vs Theoretical Suit Proportions
             chart_data = []
             for s in SUITS:
                 cnt = int((hist_df["Suit"] == s).sum())
@@ -224,115 +314,65 @@ with tab_cards:
                 st.dataframe(hist_df[["Draw #", "Card", "Suit", "Type", "Mode", "Deck Remaining"]].iloc[::-1], hide_index=True, use_container_width=True)
 
     # --------------------------------------------------------------------------
-    # PART 1 QUESTIONS (ALL FRESH SCENARIOS & VALUES)
+    # PART 1 TYPE-IN QUESTIONS (Q1 - Q6)
     # --------------------------------------------------------------------------
     st.divider()
-    st.subheader("📝 Part 1 Check-In Questions: Card Probabilities & Replacement")
+    st.subheader("📝 Part 1 Check-In Questions (Type Your Answer & Click Verify)")
+    st.caption("Tip: You can enter probabilities as fractions (e.g., `10/30`), decimals (e.g., `0.333`), or percentages (e.g., `33.3%`).")
 
     cq1, cq2 = st.columns(2)
     with cq1:
-        with st.container(border=True):
-            st.markdown("**Question 1 (Experimental vs. Theoretical):** Suppose in 30 draws with replacement, a student draws **10 Spades**. What is $\\hat{P}(\\text{Spade})$, and why does it differ from $P(\\text{Spade}) = 0.25$?")
-            a_c1 = st.radio(
-                "Q1:",
-                [
-                    "P̂(Spade) = 10/30 ≈ 0.333; small samples naturally fluctuate around 0.25 due to random chance.",
-                    "P̂(Spade) = 10/52 ≈ 0.192; the simulator must be biased toward Spades.",
-                    "P̂(Spade) = 13/30 ≈ 0.433; theoretical probability changes after every shuffle."
-                ],
-                index=None, key="card_q1"
-            )
-            if a_c1:
-                if a_c1.startswith("P̂(Spade) = 10/30"):
-                    st.success("✅ Correct! Divide favorable trials by total trials ($10/30 \\approx 0.333$). Sampling variability causes small samples to differ from $13/52 = 0.25$.")
-                else:
-                    st.error("❌ Remember: Experimental probability uses your **total trials (30)** in the denominator: $10/30 \\approx 0.333$.")
+        render_type_in_question(
+            qid="card_q1",
+            prompt="**Question 1 (Experimental Probability):** Suppose in **30 draws** with replacement, a student draws **10 Spades**. Calculate the experimental probability $\\hat{P}(\\text{Spade})$.",
+            placeholder="Enter fraction, decimal, or % (e.g., 10/30 or 0.333)",
+            check_fn=lambda txt: verify_numeric_answer(txt, 10 / 30, tol=0.005),
+            explanation="Divide favorable outcomes by total trials: $\\hat{P}(\\text{Spade}) = \\frac{10}{30} = \\frac{1}{3} \\approx 0.333$ (33.3%). Small samples naturally vary around the theoretical probability of $0.25$."
+        )
 
-        with st.container(border=True):
-            st.markdown("**Question 2 (Mutually Exclusive Events):** Let $C$ be drawing a **Club** and $H$ be drawing a **Heart**. Can one card be both? If $\\hat{P}(C) = 0.22$ and $\\hat{P}(H) = 0.28$, what is $\\hat{P}(C \\text{ or } H)$?")
-            a_c2 = st.radio(
-                "Q2:",
-                [
-                    "No — they are mutually exclusive (disjoint), so P̂(C or H) = 0.22 + 0.28 = 0.50.",
-                    "Yes — clubs and hearts are both red suits, so P̂(C or H) = 0.22 × 0.28 = 0.0616.",
-                    "No — they are independent, so P̂(C or H) = 1 - (0.22 + 0.28) = 0.50."
-                ],
-                index=None, key="card_q2"
-            )
-            if a_c2:
-                if a_c2.startswith("No — they are mutually exclusive"):
-                    st.success("✅ Spot on! Mutually exclusive events share zero outcomes, so $P(C \\text{ or } H) = P(C) + P(H) = 0.50$.")
-                else:
-                    st.error("❌ Two events with no outcomes in common are called **mutually exclusive** (or disjoint), and we **add** their probabilities.")
+        render_type_in_question(
+            qid="card_q2",
+            prompt="**Question 2 (Mutually Exclusive Events):** Let $C$ be drawing a **Club** and $H$ be drawing a **Heart**. If $\\hat{P}(C) = 0.22$ and $\\hat{P}(H) = 0.28$, calculate $\\hat{P}(C \\text{ or } H)$.",
+            placeholder="Enter decimal or % (e.g., 0.50 or 50%)",
+            check_fn=lambda txt: verify_numeric_answer(txt, 0.50, tol=0.005),
+            explanation="Because Clubs and Hearts are **mutually exclusive** (no card is both), add their probabilities: $\\hat{P}(C \\text{ or } H) = 0.22 + 0.28 = 0.50$ (50%)."
+        )
 
-        with st.container(border=True):
-            st.markdown("**Question 3 (Complement Rule):** Let $N$ be drawing a **Number/Ace Card (A, 2–10)**. Using theoretical probabilities, find $P(N^C)$ and explain what $N^C$ represents.")
-            a_c3 = st.radio(
-                "Q3:",
-                [
-                    "P(Nᶜ) = 1 - 40/52 = 12/52 ≈ 0.231; it represents drawing a Face Card (J, Q, K).",
-                    "P(Nᶜ) = 40/52 ≈ 0.769; it represents drawing an Ace or a Face Card.",
-                    "P(Nᶜ) = 1 - 12/52 = 40/52; it represents drawing a red card."
-                ],
-                index=None, key="card_q3"
-            )
-            if a_c3:
-                if a_c3.startswith("P(Nᶜ) = 1 - 40/52"):
-                    st.success("✅ Exact! There are 40 Number/Ace cards, so $P(N^C) = 1 - \\frac{40}{52} = \\frac{12}{52} \\approx 0.231$, the probability of NOT drawing a Number/Ace card (i.e., drawing J, Q, or K).")
-                else:
-                    st.error("❌ $N$ has 40 cards (A through 10 across 4 suits), so its complement $N^C$ consists of the remaining $52 - 40 = 12$ Face Cards.")
+        render_type_in_question(
+            qid="card_q3",
+            prompt="**Question 3 (Complement Rule):** Let $N$ be drawing a **Number/Ace Card (A, 2–10)** from a standard 52-card deck ($P(N) = 40/52$). Use the complement rule to find $P(N^C)$.",
+            placeholder="Enter fraction, decimal, or % (e.g., 12/52 or 0.231)",
+            check_fn=lambda txt: verify_numeric_answer(txt, 12 / 52, tol=0.005),
+            explanation="Using the complement rule: $P(N^C) = 1 - \\frac{40}{52} = \\frac{12}{52} = \\frac{3}{13} \\approx 0.231$ (23.1%), which is the probability of drawing a Face Card (J, Q, K)."
+        )
 
     with cq2:
-        with st.container(border=True):
-            st.markdown("**Question 4 (With Replacement — Independent Draws):** Two cards are drawn **WITH replacement**. What is the theoretical probability that the **first card is a Heart** AND the **second card is an Ace**?")
-            a_c4 = st.radio(
-                "Q4:",
-                [
-                    "(13/52) × (4/52) = (1/4) × (1/13) = 1/52 ≈ 0.0192",
-                    "(13/52) × (4/51) = 52/2652 ≈ 0.0196",
-                    "(13/52) + (4/52) = 17/52 ≈ 0.3269"
-                ],
-                index=None, key="card_q4"
-            )
-            if a_c4:
-                if a_c4.startswith("(13/52) × (4/52)"):
-                    st.success("✅ Nailed it! With replacement, the deck resets to 52 cards, so $P(\\text{Heart}) \\times P(\\text{Ace}) = \\frac{13}{52} \\cdot \\frac{4}{52} = \\frac{1}{52}$.")
-                else:
-                    st.error("❌ Because the first card is **replaced**, the denominator stays **52** for the second draw, and 'AND' requires multiplying.")
+        render_type_in_question(
+            qid="card_q4",
+            prompt="**Question 4 (With Replacement — Independent):** Two cards are drawn **WITH replacement** from a 52-card deck. Find the theoretical probability that the **first card is a Heart** AND the **second card is an Ace**.",
+            placeholder="Enter fraction or decimal (e.g., 1/52 or 0.0192)",
+            check_fn=lambda txt: verify_numeric_answer(txt, 1 / 52, tol=0.001),
+            explanation="With replacement, the deck resets to 52 cards before the second draw: $P(\\text{Heart}) \\times P(\\text{Ace}) = \\frac{13}{52} \\times \\frac{4}{52} = \\frac{1}{4} \\times \\frac{1}{13} = \\frac{1}{52} \\approx 0.0192$."
+        )
 
-        with st.container(border=True):
-            st.markdown("**Question 5 (Without Replacement — Dependent Draws):** Now suppose two cards are drawn **WITHOUT replacement**. What is the theoretical probability that **BOTH cards are Face Cards (J, Q, K)**?")
-            a_c5 = st.radio(
-                "Q5:",
-                [
-                    "(12/52) × (11/51) = 132/2652 ≈ 0.0498",
-                    "(12/52) × (12/52) = 144/2704 ≈ 0.0533",
-                    "(12/52) × (11/52) = 132/2704 ≈ 0.0488"
-                ],
-                index=None, key="card_q5"
-            )
-            if a_c5:
-                if a_c5.startswith("(12/52) × (11/51)"):
-                    st.success("✅ Great job! Without replacement, after removing 1 Face Card, only **11 Face Cards** remain out of **51 total cards**: $\\frac{12}{52} \\times \\frac{11}{51} \\approx 0.0498$.")
-                else:
-                    st.error("❌ Without replacement, both the number of remaining Face Cards ($12 \\to 11$) AND the deck size ($52 \\to 51$) decrease by 1!")
+        render_type_in_question(
+            qid="card_q5",
+            prompt="**Question 5 (Without Replacement — Dependent):** Two cards are drawn **WITHOUT replacement** from a 52-card deck. Find the theoretical probability that **BOTH cards are Face Cards (J, Q, K)**.",
+            placeholder="Enter fraction or decimal (e.g., 132/2652 or 0.0498)",
+            check_fn=lambda txt: verify_numeric_answer(txt, (12 / 52) * (11 / 51), tol=0.001),
+            explanation="Without replacement, removing 1 Face Card leaves 11 Face Cards out of 51 remaining cards: $\\frac{12}{52} \\times \\frac{11}{51} = \\frac{132}{2652} = \\frac{11}{221} \\approx 0.0498$ (4.98%)."
+        )
 
-        with st.container(border=True):
-            st.markdown("**Question 6 (Sample Space & Law of Large Numbers):** Why must $\\hat{P}(\\spadesuit) + \\hat{P}(\\heartsuit) + \\hat{P}(\\diamondsuit) + \\hat{P}(\\clubsuit) = 1$ always hold, and what happens if we click **Simulate 500 Draws** repeatedly?")
-            a_c6 = st.radio(
-                "Q6:",
-                [
-                    "The 4 suits form the entire mutually exclusive sample space (100% of outcomes), and as draws increase into the thousands, each suit's proportion converges toward 0.25.",
-                    "Each suit is guaranteed to appear exactly 125 times in every 500 draws.",
-                    "The sum equals 1 only when sampling with replacement."
-                ],
-                index=None, key="card_q6"
-            )
-            if a_c6:
-                if a_c6.startswith("The 4 suits form"):
-                    st.success("✅ Exactly! All outcomes in a sample space sum to 1 (100%), and the Law of Large Numbers guarantees convergence toward 0.25 over many trials.")
-                else:
-                    st.error("❌ Try clicking **Simulate 500 Draws** above—counts won't be *exact* multiples of 125, but the proportions cluster tightly around 0.25!")
+        render_type_in_question(
+            qid="card_q6",
+            prompt="**Question 6 (Sample Space Sum & Law of Large Numbers):** What value must $\\hat{P}(\\spadesuit) + \\hat{P}(\\heartsuit) + \\hat{P}(\\diamondsuit) + \\hat{P}(\\clubsuit)$ always equal, and what number does each individual suit's proportion approach as draws increase into the thousands?",
+            placeholder="Include both the total sum (1) and the single-suit limit (0.25)",
+            check_fn=lambda txt: (
+                any(abs(v - 1.0) <= 0.001 for v in extract_numbers(txt))
+                and any(abs(v - 0.25) <= 0.005 for v in extract_numbers(txt))
+            ),
+            explanation="The four suits form the complete sample space so their probabilities always sum to **1 (100%)**, and by the Law of Large Numbers each suit's proportion converges toward **0.25 (25%)**."
+        )
 
 
 # ==============================================================================
@@ -423,56 +463,40 @@ with tab_dice:
             st.info("Click **Roll 1 Round** or **Roll 20 Rounds** to test whether Player 1 or Player 2 wins more often!")
 
     # --------------------------------------------------------------------------
-    # PART 2 QUESTIONS: DICE GAME, EXPECTED VALUE & SIMULATION DOTPLOT (ALL FRESH)
+    # PART 2 TYPE-IN QUESTIONS (Q7 - Q9)
     # --------------------------------------------------------------------------
     st.divider()
-    st.subheader("📝 Part 2 Check-In Questions: Sample Space, Expected Value & Simulation Dotplots")
+    st.subheader("📝 Part 2 Check-In Questions (Type Your Answer & Click Verify)")
 
     dq1, dq2 = st.columns(2)
 
     with dq1:
-        with st.container(border=True):
-            st.markdown("**Question 7 (Sum Showdown Probabilities):** Using the $6 \\times 6$ sample space grid above, which player has the higher theoretical probability of winning?")
-            a_d1 = st.radio(
-                "Q7:",
-                [
-                    "Player 2 has a higher probability: P(Player 2) = 14/36 (≈ 38.9%) vs. P(Player 1) = 12/36 (≈ 33.3%).",
-                    "Player 1 has a higher probability: P(Player 1) = 15/36 (≈ 41.7%) vs. P(Player 2) = 12/36 (≈ 33.3%).",
-                    "Both players have an equal 13/36 probability of winning."
-                ],
-                index=None, key="dice_q1"
-            )
-            if a_d1:
-                if a_d1.startswith("Player 2 has a higher"):
-                    st.success("✅ Correct! Sums {3, 5, 7} give 2 + 4 + 6 = **12/36** ways for Player 1, while sums {6, 8, 10, 12} give 5 + 5 + 3 + 1 = **14/36** ways for Player 2.")
-                else:
-                    st.error("❌ Count the cells in the $6 \\times 6$ grid: P1 gets $2 + 4 + 6 = 12$ cells; P2 gets $5 + 5 + 3 + 1 = 14$ cells.")
+        render_type_in_question(
+            qid="dice_q7",
+            prompt="**Question 7 (Sum Showdown Theoretical Probability):** Using the $6 \\times 6$ sample space grid above, which player has the higher theoretical probability of winning (**Player 1** or **Player 2**), and what is that player's theoretical probability?",
+            placeholder="e.g., Player 2 with 14/36 (or 0.389)",
+            check_fn=lambda txt: (
+                verify_numeric_answer(txt, 14 / 36, tol=0.005)
+                and verify_text_keywords(txt, [["player 2", "p2", "two"]])
+            ),
+            explanation="**Player 2** has the higher probability: sums $\\{6, 8, 10, 12\\}$ appear in $5 + 5 + 3 + 1 = \\mathbf{14/36}$ ($\\approx 38.9\\%$) outcomes, whereas Player 1's sums $\\{3, 5, 7\\}$ appear in $2 + 4 + 6 = \\mathbf{12/36}$ ($\\approx 33.3\\%$) outcomes."
+        )
 
-        with st.container(border=True):
-            st.markdown("**Question 8 (Expected Value in Quality Control):** A factory produces solar cells where the true probability of a cell having a micro-crack is **$0.12$**. If an engineer inspects a random batch of **25 solar cells**, how many cracked cells should they expect, and if Batch #1 has 4 cracked cells, will Batch #2 definitely have 4?")
-            a_d2 = st.radio(
-                "Q8:",
-                [
-                    "Expected count = 25 × 0.12 = 3.0 cracked cells; Batch #2 will NOT necessarily have 4 because independent random batches vary around the expected value of 3.",
-                    "Expected count = 4.0 cracked cells; Batch #2 will also have 4 because batches are identical.",
-                    "Expected count = 25 / 0.12 ≈ 208 cells; Batch #2 will have 0 cracked cells to balance out Batch #1."
-                ],
-                index=None, key="dice_q2"
-            )
-            if a_d2:
-                if a_d2.startswith("Expected count = 25 × 0.12"):
-                    st.success("✅ Spot on! $E(X) = n \\cdot p = 25(0.12) = 3$ cracked cells, and random variation means individual batches fluctuate around 3.")
-                else:
-                    st.error("❌ Multiply sample size by probability: $25 \\times 0.12 = 3$ expected cracked cells.")
+        render_type_in_question(
+            qid="dice_q8",
+            prompt="**Question 8 (Expected Value in Quality Control):** A factory produces solar cells where the true probability of a micro-crack is **$0.12$**. If an engineer inspects a random batch of **25 solar cells**, how many cracked cells should they expect to find?",
+            placeholder="Enter expected number of cracked cells",
+            check_fn=lambda txt: verify_numeric_answer(txt, 3.0, tol=0.01),
+            explanation="Multiply sample size by probability: $E(X) = 25 \\times 0.12 = \\mathbf{3}$ cracked cells. Individual batches will still vary randomly around 3 from batch to batch."
+        )
 
     with dq2:
         with st.container(border=True):
             st.markdown(
-                "**Question 9 & 10 (Simulation Dotplot Analysis):** A basketball player makes **$75\\%$ ($p = 0.75$)** of her free throws. "
+                "**Question 9 (Simulation Dotplot Analysis):** A basketball player makes **$75\\%$ ($p = 0.75$)** of her free throws. "
                 "A student simulates **30 trials**, where each trial consists of shooting **8 free throws**, and plots the number of shots made per trial below:"
             )
 
-            # Fresh 30-trial simulation dotplot (counts at 3, 4, 5, 6, 7, 8 -> sum = 30)
             dot_counts = {3: 1, 4: 3, 5: 6, 6: 10, 7: 7, 8: 3}
             dot_records = []
             for made_val, freq in dot_counts.items():
@@ -491,17 +515,30 @@ with tab_dice:
             }
             st.vega_lite_chart(dot_spec, use_container_width=True)
 
-            a_d3 = st.radio(
-                "Based on the dotplot, what does the single dot at 3 represent, and what is the estimated probability of making 7 or more shots (out of 8)?",
-                [
-                    "The dot at 3 represents 1 simulated trial of 8 free throws where she made exactly 3 shots; P̂(≥ 7 makes) = (7 + 3) / 30 = 10/30 ≈ 0.333.",
-                    "The dot at 3 represents making 3 shots in a row; P̂(≥ 7 makes) = 7 / 30 ≈ 0.233.",
-                    "The dot at 3 represents 3 trials where she missed every shot; P̂(≥ 7 makes) = 10 / 8 = 1.25."
-                ],
-                index=None, key="dice_q3"
-            )
-            if a_d3:
-                if a_d3.startswith("The dot at 3 represents 1 simulated trial"):
-                    st.success("✅ Nailed it! Each dot is one 8-shot trial, and $7 + 3 = 10$ out of $30$ trials had 7 or 8 makes ($10/30 \\approx 33.3\\%$).")
+            st.markdown("Based on the simulation dotplot above, estimate the probability of making **7 or more shots** (out of 8 free throws).")
+            q9_in, q9_btn = st.columns([3.2, 1])
+            with q9_in:
+                u_q9 = st.text_input(
+                    "Answer for Q9:",
+                    placeholder="Enter fraction, decimal, or % (e.g., 10/30 or 0.333)",
+                    key="input_dice_q9",
+                    label_visibility="collapsed"
+                )
+            with q9_btn:
+                c_q9 = st.button("Verify Answer", key="btn_dice_q9", type="primary", use_container_width=True)
+
+            if c_q9:
+                if not u_q9.strip():
+                    st.session_state.verified_status["dice_q9"] = "empty"
+                elif verify_numeric_answer(u_q9, 10 / 30, tol=0.005):
+                    st.session_state.verified_status["dice_q9"] = "correct"
                 else:
-                    st.error("❌ Count the dots at 7 (7 dots) and 8 (3 dots) out of the 30 total dots: $(7 + 3)/30 = 10/30 \\approx 0.333$.")
+                    st.session_state.verified_status["dice_q9"] = "wrong"
+
+            st_q9 = st.session_state.verified_status.get("dice_q9")
+            if st_q9 == "empty":
+                st.warning("⚠️ Please type an answer in the box before clicking **Verify Answer**.")
+            elif st_q9 == "correct":
+                st.success("✅ **Correct!** Out of 30 simulated trials, 7 trials had 7 makes and 3 trials had 8 makes: $\\hat{P}(\\ge 7\\text{ makes}) = \\frac{7 + 3}{30} = \\frac{10}{30} \\approx 0.333$ (33.3%).")
+            elif st_q9 == "wrong":
+                st.error("❌ **Incorrect.** Double-check your calculation and try again!")
